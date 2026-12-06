@@ -525,10 +525,20 @@ class Client implements ClientInterface {
 					'oauth2_client',
 					'oauth2_clients',
 				],
+				// Map the meta capabilities (edit_post, delete_post) to these, so
+				// that anyone who can edit users can manage a client.
+				'map_meta_cap'    => true,
 				'capabilities'    => [
-					'edit_posts'        => 'edit_users',
-					'edit_others_posts' => 'edit_users',
-					'publish_posts'     => 'edit_users',
+					'edit_posts'             => 'edit_users',
+					'edit_others_posts'      => 'edit_users',
+					'edit_private_posts'     => 'edit_users',
+					'edit_published_posts'   => 'edit_users',
+					'publish_posts'          => 'edit_users',
+					'read_private_posts'     => 'edit_users',
+					'delete_posts'           => 'edit_users',
+					'delete_others_posts'    => 'edit_users',
+					'delete_private_posts'   => 'edit_users',
+					'delete_published_posts' => 'edit_users',
 				],
 				'supports'        => [
 					'title',
