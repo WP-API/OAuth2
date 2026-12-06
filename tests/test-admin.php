@@ -10,7 +10,10 @@ namespace WP\OAuth2\Tests;
 require_once __DIR__ . '/class-test-case.php';
 
 use WP\OAuth2\Admin\ListTable;
+use WP\OAuth2\Client;
 use function WP\OAuth2\Admin\handle_approve;
+use function WP\OAuth2\Admin\handle_delete;
+use function WP\OAuth2\Admin\handle_regenerate;
 use function WP\OAuth2\Admin\render_approval_status;
 use function WP\OAuth2\Admin\validate_parameters;
 
@@ -221,6 +224,88 @@ class Test_Admin extends Test_Case {
 			handle_approve();
 		} finally {
 			$this->assertSame( 'trash', get_post_status( $id ) );
+		}
+	}
+
+	// -------------------------------------------------------------------------
+	// Client capabilities
+	// -------------------------------------------------------------------------
+
+	/**
+	 * Create an administrator, a super admin on multisite, and log in as them.
+	 */
+	protected function log_in_as_admin() {
+		$user_id = self::factory()->user->create( [ 'role' => 'administrator' ] );
+		if ( is_multisite() ) {
+			grant_super_admin( $user_id );
+		}
+		wp_set_current_user( $user_id );
+	}
+
+	/**
+	 * Set up the request for an admin action on a client.
+	 *
+	 * @param string $nonce_action Nonce action the handler checks.
+	 * @param int    $id           Client post ID.
+	 */
+	protected function set_up_action_request( $nonce_action, $id ) {
+		$nonce                = wp_create_nonce( $nonce_action . $id );
+		$_GET['id']           = $id;
+		$_GET['_wpnonce']     = $nonce;
+		$_REQUEST['_wpnonce'] = $nonce;
+
+		// The handlers redirect and exit on success, so stop at the redirect.
+		add_filter(
+			'wp_redirect',
+			function ( $location ) {
+				throw new \Exception( 'redirect:' . $location );
+			}
+		);
+	}
+
+	public function test_admin_can_edit_and_delete_client() {
+		$this->log_in_as_admin();
+		$id = $this->create_client()->get_post_id();
+
+		$this->assertTrue( current_user_can( 'edit_post', $id ) );
+		$this->assertTrue( current_user_can( 'delete_post', $id ) );
+		$this->assertTrue( current_user_can( 'publish_post', $id ) );
+	}
+
+	public function test_editor_cannot_edit_or_delete_client() {
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$id = $this->create_client()->get_post_id();
+
+		$this->assertFalse( current_user_can( 'edit_post', $id ) );
+		$this->assertFalse( current_user_can( 'delete_post', $id ) );
+		$this->assertFalse( current_user_can( 'publish_post', $id ) );
+	}
+
+	public function test_handle_regenerate_changes_secret() {
+		$this->log_in_as_admin();
+		$client = $this->create_client();
+		$id     = $client->get_post_id();
+		$secret = $client->get_secret();
+		$this->set_up_action_request( 'rest-oauth2-regenerate:', $id );
+
+		$this->expectExceptionMessage( 'did_action=regenerate' );
+		try {
+			handle_regenerate();
+		} finally {
+			$this->assertNotSame( $secret, Client::get_by_post_id( $id )->get_secret() );
+		}
+	}
+
+	public function test_handle_delete_deletes_client() {
+		$this->log_in_as_admin();
+		$id = $this->create_client()->get_post_id();
+		$this->set_up_action_request( 'rest-oauth2-delete:', $id );
+
+		$this->expectExceptionMessage( 'deleted=1' );
+		try {
+			handle_delete();
+		} finally {
+			$this->assertNull( get_post( $id ) );
 		}
 	}
 }
