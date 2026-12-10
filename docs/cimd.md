@@ -8,7 +8,7 @@ CIMD is on by default. The authorization server metadata at `/.well-known/oauth-
 
 ## How it works
 
-By default, a site administrator starts the first authorization for a new HTTPS client ID. The plugin fetches and checks the document, then stores a draft client. An administrator approves it under Users → Applications. After site approval, each user still consents to their own connection. Existing approved clients can refresh their metadata during authorization.
+By default, a user who can approve OAuth applications starts the first authorization for a new HTTPS client ID. This is an administrator on a single site and normally a super admin on multisite. The plugin fetches and checks the document, then stores a draft client. An administrator approves it under Users → Applications. After site approval, each user still consents to their own connection. Existing approved clients can refresh their metadata during authorization.
 
 The plugin never fetches a document for a logged-out visitor. The visitor is sent to the login page first, and the document is fetched after login.
 

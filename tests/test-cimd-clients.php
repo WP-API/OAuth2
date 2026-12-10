@@ -964,7 +964,11 @@ class Test_CIMD_Resolver extends CIMD_Clients_Test_Case {
 	public function test_an_administrator_discovers_a_draft_by_default() {
 		remove_filter( 'oauth2.cimd.allow_user_discovery', '__return_true', 5 );
 		remove_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
-		wp_set_current_user( $this->factory->user->create( [ 'role' => 'administrator' ] ) );
+		$user_id = $this->factory->user->create( [ 'role' => 'administrator' ] );
+		if ( is_multisite() ) {
+			grant_super_admin( $user_id );
+		}
+		wp_set_current_user( $user_id );
 		$this->serve();
 
 		$client = $this->discover( [ 'include_unapproved' => true ] );
