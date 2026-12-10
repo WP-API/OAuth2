@@ -78,6 +78,10 @@ abstract class CIMD_Clients_Test_Case extends Test_Case {
 	public function set_up() {
 		parent::set_up();
 		wp_using_ext_object_cache( false );
+
+		// Most fixtures exercise the explicitly enabled self-service workflow.
+		add_filter( 'oauth2.cimd.allow_user_discovery', '__return_true', 5 );
+		add_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
 	}
 
 	/**
@@ -946,13 +950,44 @@ class Test_CIMD_Resolver extends CIMD_Clients_Test_Case {
 		$this->assertSame( 'draft', get_post_status( $client->get_post_id() ) );
 	}
 
-	public function test_a_new_client_is_published_by_default() {
+	public function test_a_user_cannot_discover_an_unknown_client_by_default() {
+		remove_filter( 'oauth2.cimd.allow_user_discovery', '__return_true', 5 );
+		remove_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
+		wp_set_current_user( $this->factory->user->create( [ 'role' => 'subscriber' ] ) );
 		$this->serve();
 
-		$this->assertSame( 'publish', get_post_status( $this->discover()->get_post_id() ) );
+		$this->assertCimdError( 'oauth2.cimd.approval_required', 403, $this->discover() );
+		$this->assertSame( 0, $this->request_count );
+		$this->assertSame( 0, $this->count_client_posts() );
+	}
+
+	public function test_an_administrator_discovers_a_draft_by_default() {
+		remove_filter( 'oauth2.cimd.allow_user_discovery', '__return_true', 5 );
+		remove_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
+		wp_set_current_user( $this->factory->user->create( [ 'role' => 'administrator' ] ) );
+		$this->serve();
+
+		$client = $this->discover( [ 'include_unapproved' => true ] );
+
+		$this->assertInstanceOf( Client::class, $client );
+		$this->assertSame( 'draft', get_post_status( $client->get_post_id() ) );
+		$this->assertSame( 1, $this->request_count );
+		$this->assertNull( get_client( static::URL ) );
+	}
+
+	public function test_user_discovery_does_not_implicitly_approve_a_client() {
+		remove_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
+		wp_set_current_user( $this->factory->user->create( [ 'role' => 'subscriber' ] ) );
+		$this->serve();
+
+		$client = $this->discover( [ 'include_unapproved' => true ] );
+
+		$this->assertInstanceOf( Client::class, $client );
+		$this->assertSame( 'draft', get_post_status( $client->get_post_id() ) );
 	}
 
 	public function test_auto_approve_receives_the_metadata_and_url() {
+		remove_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
 		$this->serve();
 		$seen = [];
 		add_filter(
@@ -967,7 +1002,7 @@ class Test_CIMD_Resolver extends CIMD_Clients_Test_Case {
 
 		$this->discover();
 
-		$this->assertTrue( $seen[0] );
+		$this->assertFalse( $seen[0] );
 		$this->assertSame( $this->metadata(), $seen[1] );
 		$this->assertSame( static::URL, $seen[2] );
 	}
@@ -2687,10 +2722,10 @@ class Test_CIMD_Generation extends CIMD_Clients_Test_Case {
 		$this->assertNotWPError( $refreshed->get_authorization_code( $code->get_code() ) );
 	}
 
-	public function test_without_auto_approval_a_security_change_moves_the_record_back_to_draft() {
+	public function test_a_security_change_moves_the_record_back_to_draft_by_default() {
 		$client = $this->store();
 		$before = $client->get_cimd_generation();
-		add_filter( 'oauth2.cimd.auto_approve', '__return_false' );
+		remove_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
 		$this->mock_dns();
 		$this->mock_http( $this->http_response( wp_json_encode( $this->document( [ 'redirect_uris' => [ 'https://client.example.com/new' ] ] ) ) ) );
 		$this->change_cimd_state( $client->get_post_id(), [ 'expires' => time() - 1 ] );
