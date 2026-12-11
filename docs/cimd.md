@@ -8,7 +8,7 @@ CIMD is on by default. The authorization server metadata at `/.well-known/oauth-
 
 ## How it works
 
-When a logged-in user opens the authorize screen with a client ID that starts with `https://`, the plugin fetches the document and checks it. It stores the result as a client record, and the consent screen shows the app's name and where it is published.
+By default, a user who can approve OAuth applications starts the first authorization for a new HTTPS client ID. This is an administrator on a single site and normally a super admin on multisite. The plugin fetches and checks the document, then stores a draft client. An administrator approves it under Users → Applications. After site approval, each user still consents to their own connection. Existing approved clients can refresh their metadata during authorization.
 
 The plugin never fetches a document for a logged-out visitor. The visitor is sent to the login page first, and the document is fetched after login.
 
@@ -19,7 +19,7 @@ The plugin treats these clients as public clients:
 * They cannot use the `client_credentials` grant.
 * Redirect URIs must match a URI in the document exactly. The one exception is a loopback `http` URI (`localhost`, `127.0.0.1` or `[::1]`), which may use any port.
 
-A client record is tied to the document it came from. If the redirect URIs, grant types, response types or authentication method change in a refresh, all tokens and codes issued before the change stop working. If `oauth2.cimd.auto_approve` returns false, the client also goes back to draft until an admin approves it again.
+A client record is tied to the document it came from. If the redirect URIs, grant types, response types or authentication method change in a refresh, all tokens and codes issued before the change stop working. By default, the client goes back to draft until an administrator approves it again. New authorizations are blocked and existing credentials are invalidated when the changed metadata is saved to the draft, not when it is approved. Cosmetic changes do not require renewed approval.
 
 Documents are cached for 5 to 60 minutes, based on the `Cache-Control` header of the response. When a refresh fails for a temporary reason, the plugin keeps using the stored client. When it fails for a permanent reason, such as a 404 or an invalid document, the stored client is marked as failed. New authorizations and the fallback to the stored client are blocked until a refresh succeeds. Codes that were already issued (they last up to 10 minutes) and existing tokens keep working until a later successful refresh changes the generation, or an admin deletes the client.
 
@@ -48,9 +48,24 @@ add_filter(
 );
 ```
 
+### oauth2.cimd.allow_user_discovery
+
+Allows signed-in users who cannot approve clients to start discovery for a new client ID. The default is `false`. Only an explicit `true` allows the fetch; this permission does not approve the app. Set both this filter and `oauth2.cimd.auto_approve` for a self-service flow. For example, to allow self-service only for a known publisher:
+
+```php
+add_filter(
+	'oauth2.cimd.allow_user_discovery',
+	function ( $allow, $url ) {
+		return 'example.com' === wp_parse_url( $url, PHP_URL_HOST );
+	},
+	10,
+	2
+);
+```
+
 ### oauth2.cimd.auto_approve
 
-Decides whether a new client is approved at once. The default is `true`, which publishes a new client. When it returns `false`, a new client is saved as a draft and an admin has to publish it. A published client goes back to draft only when this filter returns `false` and a refresh changes a security-relevant field: the redirect URIs, grant types, response types or authentication method. Only the value `true` publishes. Any other value, such as a string or `null`, counts as `false`.
+Decides whether a new client is approved at once. The default is `false`: a new client is saved as a draft and an administrator has to approve it. Returning `true` publishes a new client. A published client goes back to draft only when this filter returns `false` and a refresh changes a security-relevant field: the redirect URIs, grant types, response types or authentication method. Only the value `true` publishes. Any other value, such as a string or `null`, counts as `false`.
 
 An existing client keeps its status otherwise. A refresh never approves a draft. The filter gets the normalised metadata and the client ID URL.
 
