@@ -1553,8 +1553,9 @@ class Test_CIMD_Resolver extends CIMD_Clients_Test_Case {
 
 	public function test_a_record_refreshed_by_another_request_before_the_lock_is_taken_is_not_fetched_again() {
 		$this->serve();
-		$stored = $this->store( 'publish', time() - 10 );
-		$this->assertSame( time() - 10, Client::get_by_id( static::URL )->get_cimd_expires() );
+		$expires = time() - 10;
+		$stored = $this->store( 'publish', $expires );
+		$this->assertSame( $expires, Client::get_by_id( static::URL )->get_cimd_expires() );
 		$this->change_cimd_state_behind_the_cache( $stored->get_post_id(), [ 'expires' => time() + 300 ] );
 
 		$client = $this->discover();
