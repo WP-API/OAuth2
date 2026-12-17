@@ -762,6 +762,23 @@ function discover_client( $url, $stored = null ) {
 		return $valid;
 	}
 
+	if ( ! $stored ) {
+		$post_type = get_post_type_object( Client::POST_TYPE );
+
+		/**
+		 * Allow a user who cannot approve apps to initiate first-time CIMD discovery.
+		 *
+		 * This does not approve the fetched app. That is a separate policy.
+		 *
+		 * @param bool   $allow Whether to allow first-time discovery. Default false.
+		 * @param string $url   Client ID URL.
+		 */
+		if ( ! ( $post_type && current_user_can( $post_type->cap->publish_posts ) ) &&
+			true !== apply_filters( 'oauth2.cimd.allow_user_discovery', false, $url ) ) {
+			return make_error( 'approval_required', __( 'Ask the site administrator to connect and approve this application first.', 'oauth2' ), 403 );
+		}
+	}
+
 	$busy = stored_or_error( $stored, make_error( 'busy', __( 'The client metadata document is being fetched. Try again shortly.', 'oauth2' ), 503, true ) );
 	$lock = acquire_lock( $url );
 	if ( false === $lock ) {
@@ -808,11 +825,11 @@ function discover_client( $url, $stored = null ) {
 		 * draft, and a published client whose security metadata changes goes back to draft.
 		 * Only a return value of true publishes. Any other value counts as false.
 		 *
-		 * @param bool   $auto_approve Whether to approve automatically. Default true.
+		 * @param bool   $auto_approve Whether to approve automatically. Default false.
 		 * @param array  $metadata     Normalised client metadata.
 		 * @param string $url          Client ID URL.
 		 */
-		$auto_approve = apply_filters( 'oauth2.cimd.auto_approve', true, $result, $url );
+		$auto_approve = apply_filters( 'oauth2.cimd.auto_approve', false, $result, $url );
 
 		return Client::save_cimd( $url, $result, $fetched['expires'], true === $auto_approve ? 'publish' : 'draft' );
 	} finally {

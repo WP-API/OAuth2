@@ -38,6 +38,7 @@ trait CIMD_Test_Helpers {
 	protected function reset_cimd_mocks() {
 		remove_all_filters( 'pre_http_request' );
 		remove_all_filters( 'oauth2.cimd.admit_url' );
+		remove_all_filters( 'oauth2.cimd.allow_user_discovery' );
 		remove_all_filters( 'oauth2.cimd.auto_approve' );
 		remove_all_filters( 'oauth2.cimd.rate_limit' );
 		set_host_resolver( null );
