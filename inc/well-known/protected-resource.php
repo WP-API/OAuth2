@@ -219,6 +219,11 @@ function get_protected_resource_metadata( $sub_path = '' ) {
 		$metadata['resource_name'] = $name;
 	}
 
+	$scopes = \WP\OAuth2\Scopes\get_supported();
+	if ( ! empty( $scopes ) ) {
+		$metadata['scopes_supported'] = $scopes;
+	}
+
 	/**
 	 * Filter the OAuth2 protected resource metadata for a resource.
 	 *

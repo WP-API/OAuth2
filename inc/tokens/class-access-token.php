@@ -57,6 +57,33 @@ class Access_Token extends Token {
 	}
 
 	/**
+	 * Get the scopes granted to the token.
+	 *
+	 * @return string[]|null Granted scopes, or null if the token is not limited
+	 *                       to any. Tokens issued before scopes were supported
+	 *                       have none.
+	 */
+	public function get_scopes() {
+		if ( ! isset( $this->value['scope'] ) || ! is_array( $this->value['scope'] ) ) {
+			return null;
+		}
+
+		return array_values( $this->value['scope'] );
+	}
+
+	/**
+	 * Check whether the token allows a scope.
+	 *
+	 * @param string $scope Scope name.
+	 * @return bool True if the token is not limited, or was granted the scope.
+	 */
+	public function has_scope( $scope ) {
+		$scopes = $this->get_scopes();
+
+		return null === $scopes || in_array( $scope, $scopes, true );
+	}
+
+	/**
 	 * Get a meta value for the token.
 	 *
 	 * This is used to store additional information on the token itself, such
@@ -241,10 +268,15 @@ class Access_Token extends Token {
 	 * @param WP_User     $user
 	 * @param array       $meta              Meta to store on the token.
 	 * @param string|null $client_generation Generation to stamp a CIMD token with, the client's current one if null.
+	 * @param array       $args {
+	 *     Optional. Extra token data.
+	 *
+	 *     @type string[]|null $scopes Scopes to grant, or null for a token that is not limited.
+	 * }
 	 *
 	 * @return Access_Token|WP_Error Token instance, or error on failure.
 	 */
-	public static function create( ClientInterface $client, WP_User $user, $meta = [], $client_generation = null ) {
+	public static function create( ClientInterface $client, WP_User $user, $meta = [], $client_generation = null, array $args = [] ) {
 		if ( ! $user->exists() ) {
 			return new WP_Error(
 				'oauth2.tokens.access_token.create.no_user',
@@ -259,6 +291,9 @@ class Access_Token extends Token {
 		];
 		if ( $client instanceof Client && $client->is_cimd() ) {
 			$data['client_generation'] = is_string( $client_generation ) ? $client_generation : $client->get_cimd_generation();
+		}
+		if ( isset( $args['scopes'] ) && is_array( $args['scopes'] ) ) {
+			$data['scope'] = array_values( $args['scopes'] );
 		}
 		$key      = wp_generate_password( static::KEY_LENGTH, false );
 		$meta_key = static::META_PREFIX . $key;
@@ -278,11 +313,16 @@ class Access_Token extends Token {
 	 * Creates a new token for a client (no user association).
 	 *
 	 * @param ClientInterface $client
-	 * @param array          $meta
+	 * @param array           $meta
+	 * @param array           $args {
+	 *     Optional. Extra token data.
+	 *
+	 *     @type string[]|null $scopes Scopes to grant, or null for a token that is not limited.
+	 * }
 	 *
 	 * @return Access_Token|WP_Error Token instance, or error on failure.
 	 */
-	public static function create_for_client( ClientInterface $client, $meta = [] ) {
+	public static function create_for_client( ClientInterface $client, $meta = [], array $args = [] ) {
 		if ( ! $client instanceof Client ) {
 			return new WP_Error(
 				'oauth2.tokens.access_token.create_for_client.invalid_client',
@@ -299,6 +339,9 @@ class Access_Token extends Token {
 
 		if ( null !== $ttl ) {
 			$data['expires'] = time() + $ttl;
+		}
+		if ( isset( $args['scopes'] ) && is_array( $args['scopes'] ) ) {
+			$data['scope'] = array_values( $args['scopes'] );
 		}
 		$key      = wp_generate_password( static::KEY_LENGTH, false );
 		$meta_key = static::CLIENT_META_PREFIX . $key;

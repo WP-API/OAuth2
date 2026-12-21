@@ -548,11 +548,12 @@ class Client implements ClientInterface {
 	 * @param \WP_User    $user
 	 * @param array       $meta
 	 * @param string|null $client_generation Generation to stamp a CIMD token with, the client's current one if null.
+	 * @param array       $args              Extra token data, see Access_Token::create().
 	 *
 	 * @return Access_Token
 	 */
-	public function issue_token( WP_User $user, $meta = [], $client_generation = null ) {
-		return Tokens\Access_Token::create( $this, $user, $meta, $client_generation );
+	public function issue_token( WP_User $user, $meta = [], $client_generation = null, array $args = [] ) {
+		return Tokens\Access_Token::create( $this, $user, $meta, $client_generation, $args );
 	}
 
 	/**

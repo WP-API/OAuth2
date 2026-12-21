@@ -42,6 +42,54 @@ malicious app on the same device reading the authorization request.
 
 Filters: `oauth2.pkce.allow_plain` (return false to accept only `S256` as the `code_challenge_method`) and `oauth2.pkce.required` (override whether PKCE is required for a given client).
 
+## Scopes
+
+The plugin defines no scopes of its own. A plugin that protects a resource
+registers the scopes it understands, with a description that is shown on the
+authorization screen:
+
+```php
+add_filter( 'oauth2.scopes', function ( $scopes ) {
+	$scopes['posts:read']  = __( 'Read your posts', 'my-plugin' );
+	$scopes['posts:write'] = __( 'Edit your posts', 'my-plugin' );
+	return $scopes;
+} );
+```
+
+Once scopes are registered:
+
+* Clients can send a space-delimited `scope` parameter on the authorization
+  request, or on the token request for the `client_credentials` grant. An
+  unknown scope is rejected with `invalid_scope`.
+* The granted scopes are stored on the authorization code and the access
+  token, and returned in the `scope` field of the token response.
+* `scopes_supported` is published in the authorization server and protected
+  resource metadata.
+
+A token issued without a `scope`, or before any scopes were registered, is not
+limited. While no scopes are registered, the `scope` parameter is ignored.
+
+The plugin does not check scopes against capabilities. The plugin that
+registered them checks them in its own permission callbacks:
+
+```php
+use WP\OAuth2\Authentication;
+
+function permission_callback() {
+	if ( ! Authentication\token_allows_scope( 'posts:write' ) ) {
+		return Authentication\create_insufficient_scope_error( 'posts:write' );
+	}
+
+	return current_user_can( 'edit_posts' );
+}
+```
+
+`token_allows_scope()` returns true for requests that did not use an access
+token, such as cookie or Application Password requests. The error is a 403,
+sent with a `WWW-Authenticate` challenge carrying `error="insufficient_scope"`
+and the needed scope (RFC 6750 section 3.1). `get_authenticated_token()`
+returns the access token used for the request, if any.
+
 ## CLI Commands
 
 ### PKCE

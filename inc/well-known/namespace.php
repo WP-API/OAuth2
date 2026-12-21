@@ -220,6 +220,11 @@ function get_authorization_server_metadata() {
 		'authorization_response_iss_parameter_supported' => true,
 	];
 
+	$scopes = OAuth2\Scopes\get_supported();
+	if ( ! empty( $scopes ) ) {
+		$metadata['scopes_supported'] = $scopes;
+	}
+
 	if ( OAuth2\CIMD\is_enabled() ) {
 		$metadata['client_id_metadata_document_supported'] = true;
 	}

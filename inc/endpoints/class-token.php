@@ -10,6 +10,7 @@ namespace WP\OAuth2\Endpoints;
 use WP_Error;
 use WP_Http;
 use WP\OAuth2;
+use WP\OAuth2\Scopes;
 use WP_REST_Request;
 use WP_REST_Response;
 
@@ -67,6 +68,11 @@ class Token {
 						'validate_callback' => 'rest_validate_request_arg',
 					],
 					'code_verifier' => [
+						'required'          => false,
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					],
+					'scope'         => [
 						'required'          => false,
 						'type'              => 'string',
 						'validate_callback' => 'rest_validate_request_arg',
@@ -251,6 +257,7 @@ class Token {
 		}
 
 		$generation = $auth_code->get_client_generation();
+		$scopes     = $auth_code->get_scopes();
 
 		// Read from the body only, not get_param(), which also reads $_GET on a
 		// POST route — a verifier belongs in the body, not the URL, since a URL
@@ -280,15 +287,36 @@ class Token {
 		}
 
 		// Stamp the token with the generation the code was issued under, so a rotation since the code was loaded leaves a dead token.
-		$token = $client->issue_token( $user, [], '' !== $generation ? $generation : null );
+		$token = $client->issue_token( $user, [], '' !== $generation ? $generation : null, [ 'scopes' => $scopes ] );
 		if ( is_wp_error( $token ) ) {
 			return $token;
 		}
 
+		return $this->get_token_response( $token );
+	}
+
+	/**
+	 * Build the successful token response for an access token.
+	 *
+	 * @param OAuth2\Tokens\Access_Token $token Issued token.
+	 * @return array Token response, per RFC 6749 section 5.1.
+	 */
+	protected function get_token_response( OAuth2\Tokens\Access_Token $token ) {
 		$data = [
 			'access_token' => $token->get_key(),
 			'token_type'   => 'bearer',
 		];
+
+		$expires = $token->get_expiration_time();
+		if ( null !== $expires ) {
+			$data['expires_in'] = $expires - time();
+		}
+
+		$scopes = $token->get_scopes();
+		if ( null !== $scopes ) {
+			$data['scope'] = Scopes\format( $scopes );
+		}
+
 		return $data;
 	}
 
@@ -318,22 +346,17 @@ class Token {
 			return $this->client_authentication_failed();
 		}
 
-		$token = OAuth2\Tokens\Access_Token::create_for_client( $client );
+		$scopes = Scopes\validate( $request->get_param( 'scope' ) );
+		if ( is_wp_error( $scopes ) ) {
+			return $scopes;
+		}
+
+		$token = OAuth2\Tokens\Access_Token::create_for_client( $client, [], [ 'scopes' => $scopes ] );
 		if ( is_wp_error( $token ) ) {
 			return $token;
 		}
 
-		$data = [
-			'access_token' => $token->get_key(),
-			'token_type'   => 'bearer',
-		];
-
-		$expires = $token->get_expiration_time();
-		if ( null !== $expires ) {
-			$data['expires_in'] = $expires - time();
-		}
-
-		return $data;
+		return $this->get_token_response( $token );
 	}
 
 	/**
