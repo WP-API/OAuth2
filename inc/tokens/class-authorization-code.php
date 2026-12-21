@@ -115,6 +115,17 @@ class Authorization_Code {
 	}
 
 	/**
+	 * Get the client generation stored against this code.
+	 *
+	 * @return string Generation of the CIMD client the code was issued for, empty for other clients.
+	 */
+	public function get_client_generation() {
+		$value = $this->get_value();
+
+		return is_array( $value ) && isset( $value['client_generation'] ) && is_string( $value['client_generation'] ) ? $value['client_generation'] : '';
+	}
+
+	/**
 	 * Get the PKCE code challenge stored against this code, if any.
 	 *
 	 * @return string|null Code challenge, or null if this code was not issued with one.
@@ -140,6 +151,31 @@ class Authorization_Code {
 		}
 
 		return $value['code_challenge_method'];
+	}
+
+	/**
+	 * Get the scopes granted with this code.
+	 *
+	 * @return string[]|null Granted scopes, or null if the code is not limited to any.
+	 */
+	public function get_scopes() {
+		$value = $this->get_value();
+		if ( ! is_array( $value ) || ! isset( $value['scope'] ) || ! is_array( $value['scope'] ) ) {
+			return null;
+		}
+
+		return array_values( $value['scope'] );
+	}
+
+	/**
+	 * Get the resource the code was issued for.
+	 *
+	 * @return string|null Resource URL (RFC 8707), or null if the code is not limited to one.
+	 */
+	public function get_resource() {
+		$value = $this->get_value();
+
+		return is_array( $value ) && isset( $value['resource'] ) && is_string( $value['resource'] ) ? $value['resource'] : null;
 	}
 
 	/**
@@ -267,6 +303,13 @@ class Authorization_Code {
 	public static function get_by_code( Client $client, $code ) {
 		$key   = static::KEY_PREFIX . $code;
 		$value = get_post_meta( $client->get_post_id(), wp_slash( $key ), false );
+		if ( $client->is_cimd() && ! empty( $value ) ) {
+			$generation = $value[0]['client_generation'] ?? '';
+			if ( ! is_string( $generation ) || '' === $generation || ! hash_equals( $client->get_cimd_generation(), $generation ) ) {
+				$value = [];
+			}
+		}
+
 		if ( empty( $value ) ) {
 			return new WP_Error(
 				'oauth2.client.check_authorization_code.invalid_code',
@@ -287,10 +330,10 @@ class Authorization_Code {
 	 *
 	 * @param Client  $client
 	 * @param WP_User $user
-	 * @param array   $data Optional extra data for this code. Only `code_challenge`
-	 *                      and `code_challenge_method` are recognised; anything
-	 *                      else is ignored, and neither `user` nor `expiration`
-	 *                      can be overridden this way.
+	 * @param array   $data Optional extra data for this code. Only `code_challenge`,
+	 *                      `code_challenge_method`, `scopes` and `resource` are recognised;
+	 *                      anything else is ignored, and neither `user` nor
+	 *                      `expiration` can be overridden this way.
 	 *
 	 * @return Authorization_Code|WP_Error Authorization code instance, or error on failure.
 	 */
@@ -302,11 +345,24 @@ class Authorization_Code {
 			'expiration' => time() + static::MAX_AGE,
 		];
 
+		if ( $client->is_cimd() ) {
+			$value['client_generation'] = $client->get_cimd_generation();
+		}
+
 		// Only store the challenge when one was actually supplied, so a
 		// non-PKCE code's meta shape is unchanged from before this existed.
 		if ( ! empty( $data['code_challenge'] ) ) {
 			$value['code_challenge']        = $data['code_challenge'];
 			$value['code_challenge_method'] = ! empty( $data['code_challenge_method'] ) ? $data['code_challenge_method'] : PKCE::METHOD_PLAIN;
+		}
+
+		// A code with no scope list grants an unlimited token, as before scopes existed.
+		if ( isset( $data['scopes'] ) && is_array( $data['scopes'] ) ) {
+			$value['scope'] = array_values( $data['scopes'] );
+		}
+
+		if ( isset( $data['resource'] ) && is_string( $data['resource'] ) ) {
+			$value['resource'] = $data['resource'];
 		}
 
 		$result = add_post_meta( $client->get_post_id(), wp_slash( $meta_key ), wp_slash( $value ), true );

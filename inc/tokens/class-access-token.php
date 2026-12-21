@@ -35,7 +35,16 @@ class Access_Token extends Token {
 	 * @return ClientInterface|null
 	 */
 	public function get_client() {
-		return OAuth2\get_client( $this->value['client'] );
+		$client = OAuth2\get_client( $this->value['client'] );
+
+		if ( $client instanceof Client && $client->is_cimd() ) {
+			$generation = $this->value['client_generation'] ?? '';
+			if ( ! is_string( $generation ) || '' === $generation || ! hash_equals( $client->get_cimd_generation(), $generation ) ) {
+				return null;
+			}
+		}
+
+		return $client;
 	}
 
 	/**
@@ -45,6 +54,42 @@ class Access_Token extends Token {
 	 */
 	public function get_creation_time() {
 		return $this->value['created'];
+	}
+
+	/**
+	 * Get the scopes granted to the token.
+	 *
+	 * @return string[]|null Granted scopes, or null if the token is not limited
+	 *                       to any. Tokens issued before scopes were supported
+	 *                       have none.
+	 */
+	public function get_scopes() {
+		if ( ! isset( $this->value['scope'] ) || ! is_array( $this->value['scope'] ) ) {
+			return null;
+		}
+
+		return array_values( $this->value['scope'] );
+	}
+
+	/**
+	 * Get the resource the token was issued for.
+	 *
+	 * @return string|null Resource URL (RFC 8707), or null if the token is not limited to one.
+	 */
+	public function get_resource() {
+		return isset( $this->value['resource'] ) && is_string( $this->value['resource'] ) ? $this->value['resource'] : null;
+	}
+
+	/**
+	 * Check whether the token allows a scope.
+	 *
+	 * @param string $scope Scope name.
+	 * @return bool True if the token is not limited, or was granted the scope.
+	 */
+	public function has_scope( $scope ) {
+		$scopes = $this->get_scopes();
+
+		return null === $scopes || in_array( $scope, $scopes, true );
 	}
 
 	/**
@@ -100,11 +145,9 @@ class Access_Token extends Token {
 	}
 
 	/**
-	 * Revoke the token.
+	 * Revoke the token, and any refresh token issued with it.
 	 *
 	 * @return bool|WP_Error True if succeeded, error otherwise.
-	 * @internal This may return other error codes in the future, as we may
-	 *           need to also revoke refresh tokens.
 	 */
 	public function revoke() {
 		if ( $this->is_client_token() ) {
@@ -119,6 +162,7 @@ class Access_Token extends Token {
 			$success = delete_post_meta( $client->get_post_id(), $this->get_meta_key() );
 		} else {
 			$success = delete_user_meta( $this->get_user_id(), $this->get_meta_key() );
+			Refresh_Token::revoke_for_access_token( $this->user, $this->key );
 		}
 
 		if ( ! $success ) {
@@ -228,12 +272,21 @@ class Access_Token extends Token {
 	/**
 	 * Creates a new token for the given client and user.
 	 *
-	 * @param Client  $client
-	 * @param WP_User $user
+	 * @param Client      $client
+	 * @param WP_User     $user
+	 * @param array       $meta              Meta to store on the token.
+	 * @param string|null $client_generation Generation to stamp a CIMD token with, the client's current one if null.
+	 * @param array       $args {
+	 *     Optional. Extra token data.
+	 *
+	 *     @type string[]|null $scopes     Scopes to grant, or null for a token that is not limited.
+	 *     @type int|null      $expires_in Lifetime in seconds, or null for a token that does not expire.
+	 *     @type string|null   $resource   Resource the token is for (RFC 8707), or null for any.
+	 * }
 	 *
 	 * @return Access_Token|WP_Error Token instance, or error on failure.
 	 */
-	public static function create( ClientInterface $client, WP_User $user, $meta = [] ) {
+	public static function create( ClientInterface $client, WP_User $user, $meta = [], $client_generation = null, array $args = [] ) {
 		if ( ! $user->exists() ) {
 			return new WP_Error(
 				'oauth2.tokens.access_token.create.no_user',
@@ -241,11 +294,23 @@ class Access_Token extends Token {
 			);
 		}
 
-		$data     = [
+		$data = [
 			'client'  => $client->get_id(),
 			'created' => time(),
 			'meta'    => $meta,
 		];
+		if ( $client instanceof Client && $client->is_cimd() ) {
+			$data['client_generation'] = is_string( $client_generation ) ? $client_generation : $client->get_cimd_generation();
+		}
+		if ( isset( $args['scopes'] ) && is_array( $args['scopes'] ) ) {
+			$data['scope'] = array_values( $args['scopes'] );
+		}
+		if ( isset( $args['expires_in'] ) && is_numeric( $args['expires_in'] ) && (int) $args['expires_in'] > 0 ) {
+			$data['expires'] = time() + (int) $args['expires_in'];
+		}
+		if ( isset( $args['resource'] ) && is_string( $args['resource'] ) ) {
+			$data['resource'] = $args['resource'];
+		}
 		$key      = wp_generate_password( static::KEY_LENGTH, false );
 		$meta_key = static::META_PREFIX . $key;
 
@@ -264,11 +329,17 @@ class Access_Token extends Token {
 	 * Creates a new token for a client (no user association).
 	 *
 	 * @param ClientInterface $client
-	 * @param array          $meta
+	 * @param array           $meta
+	 * @param array           $args {
+	 *     Optional. Extra token data.
+	 *
+	 *     @type string[]|null $scopes   Scopes to grant, or null for a token that is not limited.
+	 *     @type string|null   $resource Resource the token is for (RFC 8707), or null for any.
+	 * }
 	 *
 	 * @return Access_Token|WP_Error Token instance, or error on failure.
 	 */
-	public static function create_for_client( ClientInterface $client, $meta = [] ) {
+	public static function create_for_client( ClientInterface $client, $meta = [], array $args = [] ) {
 		if ( ! $client instanceof Client ) {
 			return new WP_Error(
 				'oauth2.tokens.access_token.create_for_client.invalid_client',
@@ -285,6 +356,12 @@ class Access_Token extends Token {
 
 		if ( null !== $ttl ) {
 			$data['expires'] = time() + $ttl;
+		}
+		if ( isset( $args['scopes'] ) && is_array( $args['scopes'] ) ) {
+			$data['scope'] = array_values( $args['scopes'] );
+		}
+		if ( isset( $args['resource'] ) && is_string( $args['resource'] ) ) {
+			$data['resource'] = $args['resource'];
 		}
 		$key      = wp_generate_password( static::KEY_LENGTH, false );
 		$meta_key = static::CLIENT_META_PREFIX . $key;
