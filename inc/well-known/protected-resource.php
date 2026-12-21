@@ -231,13 +231,22 @@ function get_protected_resource_metadata( $sub_path = '' ) {
 /**
  * Gets the ways a client can present an access token.
  *
- * Tokens are read from the `Authorization` header and the `access_token`
- * query argument. Form bodies are not checked, so `body` is not advertised.
+ * Tokens are read from the `Authorization` header, and from the
+ * `access_token` query argument only when the
+ * `oauth2.authentication.allow_query_token` filter allows it. Form bodies
+ * are not checked, so `body` is not advertised.
  *
  * @return string[] Bearer token methods, as defined by RFC 6750.
  */
 function get_bearer_methods_supported() {
-	return [ 'header', 'query' ];
+	$methods = [ 'header' ];
+
+	/** This filter is documented in inc/authentication/namespace.php */
+	if ( apply_filters( 'oauth2.authentication.allow_query_token', false ) ) {
+		$methods[] = 'query';
+	}
+
+	return $methods;
 }
 
 /**
