@@ -280,11 +280,16 @@ class Test_Protected_Resource extends Test_Case {
 		);
 	}
 
-	public function test_metadata_advertises_header_and_query_bearer_methods() {
-		$methods = get_protected_resource_metadata( '/wp-json' )['bearer_methods_supported'];
+	public function test_metadata_advertises_only_the_header_bearer_method_by_default() {
+		$this->assertSame( [ 'header' ], get_protected_resource_metadata( '/wp-json' )['bearer_methods_supported'] );
+	}
 
-		$this->assertContains( 'header', $methods );
-		$this->assertContains( 'query', $methods );
+	public function test_metadata_advertises_the_query_bearer_method_when_allowed() {
+		add_filter( 'oauth2.authentication.allow_query_token', '__return_true' );
+		$methods = get_protected_resource_metadata( '/wp-json' )['bearer_methods_supported'];
+		remove_filter( 'oauth2.authentication.allow_query_token', '__return_true' );
+
+		$this->assertSame( [ 'header', 'query' ], $methods );
 	}
 
 	/**
