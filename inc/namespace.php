@@ -20,6 +20,8 @@ function bootstrap() {
 
 	// REST API integration.
 	add_filter( 'rest_authentication_errors', __NAMESPACE__ . '\\Authentication\\maybe_report_errors' );
+	add_filter( 'rest_authentication_errors', __NAMESPACE__ . '\\Resource_Indicators\\check_rest_request', 11 );
+	add_filter( 'rest_request_before_callbacks', __NAMESPACE__ . '\\Resource_Indicators\\check_dispatched_request', 10, 3 );
 	add_filter( 'rest_post_dispatch', __NAMESPACE__ . '\\Authentication\\add_www_authenticate_header', 10, 3 );
 	add_filter( 'rest_exposed_cors_headers', __NAMESPACE__ . '\\Authentication\\expose_authenticate_header' );
 	add_filter( 'rest_index', __NAMESPACE__ . '\\register_in_index' );

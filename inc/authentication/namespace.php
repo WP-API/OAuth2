@@ -12,6 +12,7 @@ use WP_Http;
 use WP_REST_Response;
 use WP_User;
 use WP\OAuth2\Endpoints\Token;
+use WP\OAuth2\Resource_Indicators;
 use WP\OAuth2\Scopes;
 use WP\OAuth2\Tokens;
 use WP\OAuth2\Well_Known;
@@ -166,6 +167,13 @@ function attempt_authentication( $user = null ) {
 
 	if ( empty( $token ) || empty( $client ) ) {
 		$oauth2_error = create_invalid_token_error( $token_value );
+		return $user;
+	}
+
+	// RFC 8707: a token issued for a resource only works on requests to that resource.
+	$resource = $token->get_resource();
+	if ( null !== $resource && ! Resource_Indicators\current_request_is_within( $resource ) ) {
+		$oauth2_error = Resource_Indicators\wrong_resource();
 		return $user;
 	}
 

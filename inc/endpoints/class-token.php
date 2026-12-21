@@ -10,6 +10,7 @@ namespace WP\OAuth2\Endpoints;
 use WP_Error;
 use WP_Http;
 use WP\OAuth2;
+use WP\OAuth2\Resource_Indicators;
 use WP\OAuth2\Scopes;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -78,6 +79,11 @@ class Token {
 						'validate_callback' => 'rest_validate_request_arg',
 					],
 					'refresh_token' => [
+						'required'          => false,
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					],
+					'resource'      => [
 						'required'          => false,
 						'type'              => 'string',
 						'validate_callback' => 'rest_validate_request_arg',
@@ -201,6 +207,11 @@ class Token {
 		$generation = $auth_code->get_client_generation();
 		$scopes     = $auth_code->get_scopes();
 
+		$resource = $this->resolve_resource( $auth_code->get_resource(), $request->get_param( 'resource' ) );
+		if ( is_wp_error( $resource ) ) {
+			return $resource;
+		}
+
 		// Read from the body only, not get_param(), which also reads $_GET on a
 		// POST route — a verifier belongs in the body, not the URL, since a URL
 		// is far more likely to end up in access logs or a Referer header.
@@ -236,6 +247,7 @@ class Token {
 			[
 				'scopes'     => $scopes,
 				'expires_in' => $this->get_access_token_ttl( $client ),
+				'resource'   => $resource,
 			]
 		);
 		if ( is_wp_error( $token ) ) {
@@ -290,6 +302,11 @@ class Token {
 			return $scopes;
 		}
 
+		$resource = $this->resolve_resource( $refresh->get_resource(), $request->get_param( 'resource' ) );
+		if ( is_wp_error( $resource ) ) {
+			return $resource;
+		}
+
 		// Only one request can use the token, however many arrive at once.
 		$user = $refresh->get_user();
 		if ( ! $refresh->claim() ) {
@@ -308,6 +325,7 @@ class Token {
 			[
 				'scopes'     => $scopes,
 				'expires_in' => $this->get_access_token_ttl( $client ),
+				'resource'   => $resource,
 			]
 		);
 		if ( is_wp_error( $token ) ) {
@@ -357,6 +375,35 @@ class Token {
 					'error'  => 'invalid_scope',
 				]
 			);
+		}
+
+		return $requested;
+	}
+
+	/**
+	 * Work out the resource for a token from the grant and the token request.
+	 *
+	 * RFC 8707 section 2.2: the token request may name a resource. It must be
+	 * the one the grant was issued for, or, for a grant without one, any
+	 * valid resource, which then limits the token.
+	 *
+	 * @param string|null $granted   Resource of the code or refresh token, if any.
+	 * @param mixed       $requested Requested `resource` parameter, if any.
+	 *
+	 * @return string|null|WP_Error Resource for the token, null for a token that is not limited, or an error.
+	 */
+	protected function resolve_resource( $granted, $requested ) {
+		$requested = Resource_Indicators\validate( $requested );
+		if ( is_wp_error( $requested ) ) {
+			return $requested;
+		}
+
+		if ( null === $requested ) {
+			return $granted;
+		}
+
+		if ( null !== $granted && $requested !== $granted ) {
+			return Resource_Indicators\invalid_target();
 		}
 
 		return $requested;
@@ -573,7 +620,19 @@ class Token {
 			return $scopes;
 		}
 
-		$token = OAuth2\Tokens\Access_Token::create_for_client( $client, [], [ 'scopes' => $scopes ] );
+		$resource = Resource_Indicators\validate( $request->get_param( 'resource' ) );
+		if ( is_wp_error( $resource ) ) {
+			return $resource;
+		}
+
+		$token = OAuth2\Tokens\Access_Token::create_for_client(
+			$client,
+			[],
+			[
+				'scopes'   => $scopes,
+				'resource' => $resource,
+			]
+		);
 		if ( is_wp_error( $token ) ) {
 			return $token;
 		}

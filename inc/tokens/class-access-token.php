@@ -72,6 +72,15 @@ class Access_Token extends Token {
 	}
 
 	/**
+	 * Get the resource the token was issued for.
+	 *
+	 * @return string|null Resource URL (RFC 8707), or null if the token is not limited to one.
+	 */
+	public function get_resource() {
+		return isset( $this->value['resource'] ) && is_string( $this->value['resource'] ) ? $this->value['resource'] : null;
+	}
+
+	/**
 	 * Check whether the token allows a scope.
 	 *
 	 * @param string $scope Scope name.
@@ -272,6 +281,7 @@ class Access_Token extends Token {
 	 *
 	 *     @type string[]|null $scopes     Scopes to grant, or null for a token that is not limited.
 	 *     @type int|null      $expires_in Lifetime in seconds, or null for a token that does not expire.
+	 *     @type string|null   $resource   Resource the token is for (RFC 8707), or null for any.
 	 * }
 	 *
 	 * @return Access_Token|WP_Error Token instance, or error on failure.
@@ -298,6 +308,9 @@ class Access_Token extends Token {
 		if ( isset( $args['expires_in'] ) && is_numeric( $args['expires_in'] ) && (int) $args['expires_in'] > 0 ) {
 			$data['expires'] = time() + (int) $args['expires_in'];
 		}
+		if ( isset( $args['resource'] ) && is_string( $args['resource'] ) ) {
+			$data['resource'] = $args['resource'];
+		}
 		$key      = wp_generate_password( static::KEY_LENGTH, false );
 		$meta_key = static::META_PREFIX . $key;
 
@@ -320,7 +333,8 @@ class Access_Token extends Token {
 	 * @param array           $args {
 	 *     Optional. Extra token data.
 	 *
-	 *     @type string[]|null $scopes Scopes to grant, or null for a token that is not limited.
+	 *     @type string[]|null $scopes   Scopes to grant, or null for a token that is not limited.
+	 *     @type string|null   $resource Resource the token is for (RFC 8707), or null for any.
 	 * }
 	 *
 	 * @return Access_Token|WP_Error Token instance, or error on failure.
@@ -345,6 +359,9 @@ class Access_Token extends Token {
 		}
 		if ( isset( $args['scopes'] ) && is_array( $args['scopes'] ) ) {
 			$data['scope'] = array_values( $args['scopes'] );
+		}
+		if ( isset( $args['resource'] ) && is_string( $args['resource'] ) ) {
+			$data['resource'] = $args['resource'];
 		}
 		$key      = wp_generate_password( static::KEY_LENGTH, false );
 		$meta_key = static::CLIENT_META_PREFIX . $key;

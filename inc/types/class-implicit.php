@@ -66,7 +66,15 @@ class Implicit extends Base {
 				// Generate token and redirect back.
 				$user   = wp_get_current_user();
 				$scopes = $data['scopes'] ?? null;
-				$token  = $client->issue_token( $user, [], null, [ 'scopes' => $scopes ] );
+				$token  = $client->issue_token(
+					$user,
+					[],
+					null,
+					[
+						'scopes'   => $scopes,
+						'resource' => $data['resource'] ?? null,
+					]
+				);
 				if ( is_wp_error( $token ) ) {
 					return $token;
 				}

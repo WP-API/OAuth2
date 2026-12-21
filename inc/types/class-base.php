@@ -12,6 +12,7 @@ use WP_Http;
 use WP\OAuth2;
 use WP\OAuth2\CIMD;
 use WP\OAuth2\Client;
+use WP\OAuth2\Resource_Indicators;
 use WP\OAuth2\Scopes;
 
 use function WP\OAuth2\CIMD\is_cimd_client_id;
@@ -36,6 +37,7 @@ abstract class Base implements Type {
 	 *     @var string $redirect_uri Specified redirection URI.
 	 *     @var string $scope Requested scope, as sent.
 	 *     @var string[]|null $scopes Validated scopes to grant, or null if the token is not limited.
+	 *     @var string|null $resource Resource the token is for (RFC 8707), or null if it is not limited to one.
 	 *     @var string $state State parameter from the client.
 	 *     @var string $code_challenge PKCE code challenge, if supplied. Grant-type specific.
 	 *     @var string $code_challenge_method PKCE code challenge method, if supplied. Grant-type specific.
@@ -139,6 +141,13 @@ abstract class Base implements Type {
 		}
 		$this->requested_scopes = $scopes;
 
+		$resource = Resource_Indicators\validate( isset( $_GET['resource'] ) ? wp_unslash( $_GET['resource'] ) : null ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Validated as a URL.
+		if ( is_wp_error( $resource ) ) {
+			// phpcs:ignore WordPress.Security.SafeRedirect -- Intentionally external redirect, secured via client registration.
+			wp_redirect( $this->get_error_redirect_url( $redirect_uri, 'invalid_target', $resource->get_error_message(), $state ) );
+			exit;
+		}
+
 		// Valid parameters, ensure the user is logged in.
 		if ( ! is_user_logged_in() ) {
 			$this->redirect_to_login();
@@ -173,7 +182,7 @@ abstract class Base implements Type {
 
 		$submit = sanitize_text_field( wp_unslash( $_POST['wp-submit'] ) );
 
-		$data = array_merge( compact( 'redirect_uri', 'scope', 'scopes', 'state' ), $extra_params );
+		$data = array_merge( compact( 'redirect_uri', 'scope', 'scopes', 'resource', 'state' ), $extra_params );
 		return $this->handle_authorization_submission( $submit, $client, $data );
 	}
 

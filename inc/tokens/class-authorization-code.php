@@ -168,6 +168,17 @@ class Authorization_Code {
 	}
 
 	/**
+	 * Get the resource the code was issued for.
+	 *
+	 * @return string|null Resource URL (RFC 8707), or null if the code is not limited to one.
+	 */
+	public function get_resource() {
+		$value = $this->get_value();
+
+		return is_array( $value ) && isset( $value['resource'] ) && is_string( $value['resource'] ) ? $value['resource'] : null;
+	}
+
+	/**
 	 * Validate the code for use.
 	 *
 	 * @param string|null $code_verifier PKCE code verifier, if the client is using PKCE.
@@ -320,7 +331,7 @@ class Authorization_Code {
 	 * @param Client  $client
 	 * @param WP_User $user
 	 * @param array   $data Optional extra data for this code. Only `code_challenge`,
-	 *                      `code_challenge_method` and `scopes` are recognised;
+	 *                      `code_challenge_method`, `scopes` and `resource` are recognised;
 	 *                      anything else is ignored, and neither `user` nor
 	 *                      `expiration` can be overridden this way.
 	 *
@@ -348,6 +359,10 @@ class Authorization_Code {
 		// A code with no scope list grants an unlimited token, as before scopes existed.
 		if ( isset( $data['scopes'] ) && is_array( $data['scopes'] ) ) {
 			$value['scope'] = array_values( $data['scopes'] );
+		}
+
+		if ( isset( $data['resource'] ) && is_string( $data['resource'] ) ) {
+			$value['resource'] = $data['resource'];
 		}
 
 		$result = add_post_meta( $client->get_post_id(), wp_slash( $meta_key ), wp_slash( $value ), true );

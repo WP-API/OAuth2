@@ -130,6 +130,35 @@ add_filter( 'oauth2.refresh_token.ttl', function () {
 } );
 ```
 
+## Resource indicators
+
+A client can ask for a token that only works on one resource, with the
+`resource` parameter from RFC 8707. MCP clients do this with the URL of the
+MCP server, as advertised in the protected resource metadata.
+
+* Send `resource` on the authorization request, and optionally again on the
+  token request. A token request can only repeat the resource of the
+  authorization code, or add one if the code had none.
+* The resource must be an absolute URL on the site or its REST API, with no
+  query or fragment. Anything else is rejected with `invalid_target`. With
+  plain permalinks the REST API has no path of its own, so only the site URL
+  can be used.
+* The token is only accepted on requests to that URL or below it, so a token
+  issued for `https://example.com/wp-json/mcp` cannot be used on
+  `https://example.com/wp-json/wp/v2/users`. REST requests are checked
+  against the route being dispatched, including each request in a batch.
+  Other requests get a 401 with an `invalid_token` challenge.
+* Refreshed tokens keep the resource.
+
+Tokens issued without a resource work everywhere, as before. To limit which
+resources can be requested:
+
+```php
+add_filter( 'oauth2.resource_indicators.is_valid', function ( $is_valid, $resource ) {
+	return $is_valid && 0 === strpos( $resource, untrailingslashit( rest_url( 'mcp' ) ) );
+}, 10, 2 );
+```
+
 ## CLI Commands
 
 ### PKCE

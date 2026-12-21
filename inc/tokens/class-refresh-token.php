@@ -83,6 +83,15 @@ class Refresh_Token extends Token {
 	}
 
 	/**
+	 * Get the resource the token was issued for.
+	 *
+	 * @return string|null Resource URL (RFC 8707), or null if the token is not limited to one.
+	 */
+	public function get_resource() {
+		return isset( $this->value['resource'] ) && is_string( $this->value['resource'] ) ? $this->value['resource'] : null;
+	}
+
+	/**
 	 * Get expiration timestamp.
 	 *
 	 * @return int|null Expiration timestamp, or null if the token does not expire.
@@ -189,6 +198,11 @@ class Refresh_Token extends Token {
 		$scopes = $access_token->get_scopes();
 		if ( null !== $scopes ) {
 			$data['scope'] = $scopes;
+		}
+
+		$resource = $access_token->get_resource();
+		if ( null !== $resource ) {
+			$data['resource'] = $resource;
 		}
 
 		/**
