@@ -36,6 +36,7 @@ require __DIR__ . '/inc/class-client.php';
 require __DIR__ . '/inc/class-personalclient.php';
 require __DIR__ . '/inc/class-scopes.php';
 require __DIR__ . '/inc/class-pkce.php';
+require __DIR__ . '/inc/scopes/namespace.php';
 require __DIR__ . '/inc/authentication/namespace.php';
 require __DIR__ . '/inc/endpoints/namespace.php';
 require __DIR__ . '/inc/endpoints/class-authorization.php';

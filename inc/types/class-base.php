@@ -10,8 +10,18 @@ namespace WP\OAuth2\Types;
 use WP_Error;
 use WP_Http;
 use WP\OAuth2\Client;
+use WP\OAuth2\Scopes;
 
 abstract class Base implements Type {
+	/**
+	 * Scopes requested in the current authorization request.
+	 *
+	 * Null if the token will not be limited.
+	 *
+	 * @var string[]|null
+	 */
+	protected $requested_scopes = null;
+
 	/**
 	 * Handle submission of authorisation page.
 	 *
@@ -19,7 +29,8 @@ abstract class Base implements Type {
 	 * @param Client $client Client being authorised.
 	 * @param array  $data Data gathered for the request. {
 	 *     @var string $redirect_uri Specified redirection URI.
-	 *     @var string $scope Requested scope.
+	 *     @var string $scope Requested scope, as sent.
+	 *     @var string[]|null $scopes Validated scopes to grant, or null if the token is not limited.
 	 *     @var string $state State parameter from the client.
 	 *     @var string $code_challenge PKCE code challenge, if supplied. Grant-type specific.
 	 *     @var string $code_challenge_method PKCE code challenge method, if supplied. Grant-type specific.
@@ -92,6 +103,14 @@ abstract class Base implements Type {
 			exit;
 		}
 
+		$scopes = Scopes\validate( $scope );
+		if ( is_wp_error( $scopes ) ) {
+			// phpcs:ignore WordPress.Security.SafeRedirect -- Intentionally external redirect, secured via client registration.
+			wp_redirect( $this->get_error_redirect_url( $redirect_uri, 'invalid_scope', $scopes->get_error_message(), $state ) );
+			exit;
+		}
+		$this->requested_scopes = $scopes;
+
 		// Valid parameters, ensure the user is logged in.
 		if ( ! is_user_logged_in() ) {
 			$redirect = '';
@@ -132,7 +151,7 @@ abstract class Base implements Type {
 
 		$submit = sanitize_text_field( wp_unslash( $_POST['wp-submit'] ) );
 
-		$data = array_merge( compact( 'redirect_uri', 'scope', 'state' ), $extra_params );
+		$data = array_merge( compact( 'redirect_uri', 'scope', 'scopes', 'state' ), $extra_params );
 		return $this->handle_authorization_submission( $submit, $client, $data );
 	}
 
@@ -216,7 +235,17 @@ abstract class Base implements Type {
 			$file = dirname( dirname( __DIR__ ) ) . '/theme/oauth2-authorize.php';
 		}
 
-		include $file;
+		// The requested scopes are printed by the form action, so custom templates show them too.
+		$scopes     = $this->requested_scopes;
+		$scope_list = static function () use ( $scopes ) {
+			Scopes\render_requested( $scopes );
+		};
+		add_action( 'oauth2_authorize_form', $scope_list, 5 );
+		try {
+			include $file;
+		} finally {
+			remove_action( 'oauth2_authorize_form', $scope_list, 5 );
+		}
 	}
 
 	/**

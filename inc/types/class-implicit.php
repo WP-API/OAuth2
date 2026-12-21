@@ -9,6 +9,7 @@ namespace WP\OAuth2\Types;
 
 use WP_Error;
 use WP\OAuth2\Client;
+use WP\OAuth2\Scopes;
 
 class Implicit extends Base {
 	/**
@@ -61,8 +62,9 @@ class Implicit extends Base {
 		switch ( $submit ) {
 			case 'authorize':
 				// Generate token and redirect back.
-				$user  = wp_get_current_user();
-				$token = $client->issue_token( $user );
+				$user   = wp_get_current_user();
+				$scopes = $data['scopes'] ?? null;
+				$token  = $client->issue_token( $user, [], [ 'scopes' => $scopes ] );
 				if ( is_wp_error( $token ) ) {
 					return $token;
 				}
@@ -71,6 +73,9 @@ class Implicit extends Base {
 					'access_token' => $token->get_key(),
 					'token_type'   => 'bearer',
 				];
+				if ( null !== $token->get_scopes() ) {
+					$redirect_args['scope'] = Scopes\format( $token->get_scopes() );
+				}
 				break;
 
 			case 'cancel':
