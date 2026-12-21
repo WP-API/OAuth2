@@ -35,7 +35,6 @@ $url = $_SERVER['REQUEST_URI']; // phpcs:ignore WordPress.Security.ValidatedSani
 		margin-bottom: 15px;
 	}
 
-	/** Note - login scope has not yet been implemented. **/
 	.login-scope {
 		clear: both;
 		margin-bottom: 15px;

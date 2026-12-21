@@ -42,6 +42,94 @@ malicious app on the same device reading the authorization request.
 
 Filters: `oauth2.pkce.allow_plain` (return false to accept only `S256` as the `code_challenge_method`) and `oauth2.pkce.required` (override whether PKCE is required for a given client).
 
+## Scopes
+
+The plugin defines no scopes of its own. A plugin that protects a resource
+registers the scopes it understands, with a description that is shown on the
+authorization screen:
+
+```php
+add_filter( 'oauth2.scopes', function ( $scopes ) {
+	$scopes['posts:read']  = __( 'Read your posts', 'my-plugin' );
+	$scopes['posts:write'] = __( 'Edit your posts', 'my-plugin' );
+	return $scopes;
+} );
+```
+
+Once scopes are registered:
+
+* Clients can send a space-delimited `scope` parameter on the authorization
+  request, or on the token request for the `client_credentials` grant. An
+  unknown scope is rejected with `invalid_scope`.
+* The granted scopes are stored on the authorization code and the access
+  token, and returned in the `scope` field of the token response.
+* `scopes_supported` is published in the authorization server and protected
+  resource metadata.
+
+A token issued without a `scope`, or before any scopes were registered, is not
+limited. While no scopes are registered, the `scope` parameter is ignored.
+
+The plugin does not check scopes against capabilities. The plugin that
+registered them checks them in its own permission callbacks:
+
+```php
+use WP\OAuth2\Authentication;
+
+function permission_callback() {
+	if ( ! Authentication\token_allows_scope( 'posts:write' ) ) {
+		return Authentication\create_insufficient_scope_error( 'posts:write' );
+	}
+
+	return current_user_can( 'edit_posts' );
+}
+```
+
+`token_allows_scope()` returns true for requests that did not use an access
+token, such as cookie or Application Password requests. The error is a 403,
+sent with a `WWW-Authenticate` challenge carrying `error="insufficient_scope"`
+and the needed scope (RFC 6750 section 3.1). `get_authenticated_token()`
+returns the access token used for the request, if any.
+
+## Token lifetimes and refresh tokens
+
+Access tokens from the `authorization_code` grant do not expire by default.
+To give them a lifetime:
+
+```php
+add_filter( 'oauth2.access_token.ttl', function () {
+	return HOUR_IN_SECONDS;
+} );
+```
+
+An access token that expires comes with a refresh token. The token response
+then includes `expires_in` and `refresh_token`, and the client gets a new pair
+with the `refresh_token` grant:
+
+```
+POST /wp-json/oauth2/access_token
+
+grant_type=refresh_token&client_id=<client ID>&refresh_token=<refresh token>
+```
+
+* Send the refresh token in the request body. Confidential clients also
+  authenticate with their secret, as on the `authorization_code` grant.
+* Each refresh token works once. Using it revokes the access token it came
+  with and issues a new access token and refresh token.
+* An unknown, used, expired or other client's refresh token gets
+  `invalid_grant`.
+* The new tokens keep the original scopes. A client can ask for fewer with
+  `scope`, but not for more.
+* Revoking an access token also revokes its refresh token.
+
+Refresh tokens do not expire by default. Each refresh issues a new one, so a
+lifetime limits how long a client can go without refreshing:
+
+```php
+add_filter( 'oauth2.refresh_token.ttl', function () {
+	return 30 * DAY_IN_SECONDS;
+} );
+```
+
 ## CLI Commands
 
 ### PKCE
