@@ -90,6 +90,46 @@ sent with a `WWW-Authenticate` challenge carrying `error="insufficient_scope"`
 and the needed scope (RFC 6750 section 3.1). `get_authenticated_token()`
 returns the access token used for the request, if any.
 
+## Token lifetimes and refresh tokens
+
+Access tokens from the `authorization_code` grant do not expire by default.
+To give them a lifetime:
+
+```php
+add_filter( 'oauth2.access_token.ttl', function () {
+	return HOUR_IN_SECONDS;
+} );
+```
+
+An access token that expires comes with a refresh token. The token response
+then includes `expires_in` and `refresh_token`, and the client gets a new pair
+with the `refresh_token` grant:
+
+```
+POST /wp-json/oauth2/access_token
+
+grant_type=refresh_token&client_id=<client ID>&refresh_token=<refresh token>
+```
+
+* Send the refresh token in the request body. Confidential clients also
+  authenticate with their secret, as on the `authorization_code` grant.
+* Each refresh token works once. Using it revokes the access token it came
+  with and issues a new access token and refresh token.
+* An unknown, used, expired or other client's refresh token gets
+  `invalid_grant`.
+* The new tokens keep the original scopes. A client can ask for fewer with
+  `scope`, but not for more.
+* Revoking an access token also revokes its refresh token.
+
+Refresh tokens do not expire by default. Each refresh issues a new one, so a
+lifetime limits how long a client can go without refreshing:
+
+```php
+add_filter( 'oauth2.refresh_token.ttl', function () {
+	return 30 * DAY_IN_SECONDS;
+} );
+```
+
 ## CLI Commands
 
 ### PKCE

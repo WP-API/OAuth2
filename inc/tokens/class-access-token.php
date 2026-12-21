@@ -136,11 +136,9 @@ class Access_Token extends Token {
 	}
 
 	/**
-	 * Revoke the token.
+	 * Revoke the token, and any refresh token issued with it.
 	 *
 	 * @return bool|WP_Error True if succeeded, error otherwise.
-	 * @internal This may return other error codes in the future, as we may
-	 *           need to also revoke refresh tokens.
 	 */
 	public function revoke() {
 		if ( $this->is_client_token() ) {
@@ -155,6 +153,7 @@ class Access_Token extends Token {
 			$success = delete_post_meta( $client->get_post_id(), $this->get_meta_key() );
 		} else {
 			$success = delete_user_meta( $this->get_user_id(), $this->get_meta_key() );
+			Refresh_Token::revoke_for_access_token( $this->user, $this->key );
 		}
 
 		if ( ! $success ) {
@@ -271,7 +270,8 @@ class Access_Token extends Token {
 	 * @param array       $args {
 	 *     Optional. Extra token data.
 	 *
-	 *     @type string[]|null $scopes Scopes to grant, or null for a token that is not limited.
+	 *     @type string[]|null $scopes     Scopes to grant, or null for a token that is not limited.
+	 *     @type int|null      $expires_in Lifetime in seconds, or null for a token that does not expire.
 	 * }
 	 *
 	 * @return Access_Token|WP_Error Token instance, or error on failure.
@@ -294,6 +294,9 @@ class Access_Token extends Token {
 		}
 		if ( isset( $args['scopes'] ) && is_array( $args['scopes'] ) ) {
 			$data['scope'] = array_values( $args['scopes'] );
+		}
+		if ( isset( $args['expires_in'] ) && is_numeric( $args['expires_in'] ) && (int) $args['expires_in'] > 0 ) {
+			$data['expires'] = time() + (int) $args['expires_in'];
 		}
 		$key      = wp_generate_password( static::KEY_LENGTH, false );
 		$meta_key = static::META_PREFIX . $key;

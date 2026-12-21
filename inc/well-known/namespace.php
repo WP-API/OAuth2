@@ -241,14 +241,15 @@ function get_authorization_server_metadata() {
  * Gets the grant types the token endpoint accepts.
  *
  * Combines the registered authorization grant type handlers with
- * `client_credentials`, which the token endpoint supports directly rather
- * than through the `oauth2.grant_types` filter.
+ * `client_credentials` and `refresh_token`, which the token endpoint
+ * supports directly rather than through the `oauth2.grant_types` filter.
  *
  * @return string[] Grant type identifiers.
  */
 function get_grant_types_supported() {
 	$grant_types   = array_keys( OAuth2\get_grant_types() );
 	$grant_types[] = 'client_credentials';
+	$grant_types[] = 'refresh_token';
 
 	return array_values( array_unique( $grant_types ) );
 }

@@ -46,6 +46,7 @@ require __DIR__ . '/inc/well-known/protected-resource.php';
 require __DIR__ . '/inc/tokens/namespace.php';
 require __DIR__ . '/inc/tokens/class-token.php';
 require __DIR__ . '/inc/tokens/class-access-token.php';
+require __DIR__ . '/inc/tokens/class-refresh-token.php';
 require __DIR__ . '/inc/tokens/class-authorization-code.php';
 require __DIR__ . '/inc/types/class-type.php';
 require __DIR__ . '/inc/types/class-base.php';

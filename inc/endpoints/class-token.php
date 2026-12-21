@@ -77,6 +77,11 @@ class Token {
 						'type'              => 'string',
 						'validate_callback' => 'rest_validate_request_arg',
 					],
+					'refresh_token' => [
+						'required'          => false,
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					],
 				],
 			]
 		);
@@ -162,7 +167,7 @@ class Token {
 	 * @return bool Whether or not the grant type is valid.
 	 */
 	public function validate_grant_type( $type ) {
-		return in_array( $type, [ 'authorization_code', 'client_credentials' ], true );
+		return in_array( $type, [ 'authorization_code', 'client_credentials', 'refresh_token' ], true );
 	}
 
 	/**
@@ -177,6 +182,258 @@ class Token {
 			return $this->handle_client_credentials( $request );
 		}
 
+		$grant_param = 'refresh_token' === $request['grant_type'] ? 'refresh_token' : 'code';
+
+		$client = $this->authenticate_client( $request, $grant_param );
+		if ( is_wp_error( $client ) ) {
+			return $client;
+		}
+
+		if ( 'refresh_token' === $request['grant_type'] ) {
+			return $this->handle_refresh_token( $request, $client );
+		}
+
+		$auth_code = $client->get_authorization_code( $request['code'] );
+		if ( is_wp_error( $auth_code ) ) {
+			return $auth_code;
+		}
+
+		$generation = $auth_code->get_client_generation();
+		$scopes     = $auth_code->get_scopes();
+
+		// Read from the body only, not get_param(), which also reads $_GET on a
+		// POST route — a verifier belongs in the body, not the URL, since a URL
+		// is far more likely to end up in access logs or a Referer header.
+		$body_params   = $request->get_body_params();
+		$json_params   = (array) $request->get_json_params();
+		$code_verifier = $body_params['code_verifier'] ?? $json_params['code_verifier'] ?? null;
+
+		$is_valid = $auth_code->validate( $code_verifier );
+		if ( is_wp_error( $is_valid ) ) {
+			// Invalid request, but code itself exists, so we should delete
+			// (and silently ignore errors).
+			$auth_code->delete();
+
+			return $is_valid;
+		}
+
+		// Looks valid, delete the code and issue a token.
+		$user = $auth_code->get_user();
+		if ( is_wp_error( $user ) ) {
+			return $user;
+		}
+
+		$did_delete = $auth_code->delete();
+		if ( is_wp_error( $did_delete ) ) {
+			return $did_delete;
+		}
+
+		// Stamp the token with the generation the code was issued under, so a rotation since the code was loaded leaves a dead token.
+		$token = $client->issue_token(
+			$user,
+			[],
+			'' !== $generation ? $generation : null,
+			[
+				'scopes'     => $scopes,
+				'expires_in' => $this->get_access_token_ttl( $client ),
+			]
+		);
+		if ( is_wp_error( $token ) ) {
+			return $token;
+		}
+
+		return $this->get_token_response( $token, $this->maybe_issue_refresh_token( $client, $user, $token ) );
+	}
+
+	/**
+	 * Handle the refresh_token grant.
+	 *
+	 * The refresh token is used up, the access token issued with it is
+	 * revoked, and a new pair is issued with the same scopes, or fewer if the
+	 * client asks for fewer.
+	 *
+	 * @param WP_REST_Request        $request Request object.
+	 * @param OAuth2\ClientInterface $client  Authenticated client.
+	 *
+	 * @return array|WP_Error Token data on success, or error on failure.
+	 */
+	protected function handle_refresh_token( WP_REST_Request $request, $client ) {
+		// Read from the body only, as with the code verifier: a token in the URL ends up in logs.
+		$body_params = $request->get_body_params();
+		$json_params = (array) $request->get_json_params();
+		$value       = $body_params['refresh_token'] ?? $json_params['refresh_token'] ?? null;
+		if ( ! is_string( $value ) || '' === $value ) {
+			return new WP_Error(
+				'oauth2.endpoints.token.refresh_token.not_in_body',
+				__( 'Send the refresh token in the request body.', 'oauth2' ),
+				[ 'status' => WP_Http::BAD_REQUEST ]
+			);
+		}
+
+		$refresh = OAuth2\Tokens\Refresh_Token::get_by_id( $value );
+		if ( ! $refresh ) {
+			return $this->invalid_refresh_token();
+		}
+
+		if ( $refresh->is_expired() ) {
+			$refresh->claim();
+			return $this->invalid_refresh_token();
+		}
+
+		$token_client = $refresh->get_client();
+		if ( ! $token_client || ! $client instanceof OAuth2\Client || $token_client->get_id() !== $client->get_id() ) {
+			return $this->invalid_refresh_token();
+		}
+
+		$scopes = $this->get_refreshed_scopes( $refresh, $request->get_param( 'scope' ) );
+		if ( is_wp_error( $scopes ) ) {
+			return $scopes;
+		}
+
+		// Only one request can use the token, however many arrive at once.
+		$user = $refresh->get_user();
+		if ( ! $refresh->claim() ) {
+			return $this->invalid_refresh_token();
+		}
+
+		$previous = OAuth2\Tokens\Access_Token::get_by_id( $refresh->get_access_token_key() );
+		if ( $previous && $previous->get_user_id() === $user->ID ) {
+			$previous->revoke();
+		}
+
+		$token = $client->issue_token(
+			$user,
+			[],
+			null,
+			[
+				'scopes'     => $scopes,
+				'expires_in' => $this->get_access_token_ttl( $client ),
+			]
+		);
+		if ( is_wp_error( $token ) ) {
+			return $token;
+		}
+
+		$new_refresh = OAuth2\Tokens\Refresh_Token::create( $client, $user, $token );
+		if ( is_wp_error( $new_refresh ) ) {
+			return $new_refresh;
+		}
+
+		return $this->get_token_response( $token, $new_refresh );
+	}
+
+	/**
+	 * Work out the scopes for a refreshed token.
+	 *
+	 * RFC 6749 section 6: the client may ask for the same scopes or fewer,
+	 * but never more than the refresh token was granted.
+	 *
+	 * @param OAuth2\Tokens\Refresh_Token $refresh Refresh token being used.
+	 * @param mixed                        $scope   Requested `scope` parameter, if any.
+	 *
+	 * @return string[]|null|WP_Error Scopes to grant, null for a token that is not limited, or an error.
+	 */
+	protected function get_refreshed_scopes( OAuth2\Tokens\Refresh_Token $refresh, $scope ) {
+		$granted   = $refresh->get_scopes();
+		$requested = Scopes\parse( $scope );
+		if ( empty( $requested ) ) {
+			return $granted;
+		}
+
+		// A token that was not limited may narrow to any registered scope.
+		$allowed = null === $granted ? Scopes\get_supported() : $granted;
+		if ( null === $granted && empty( $allowed ) ) {
+			return null;
+		}
+
+		$extra = array_diff( $requested, $allowed );
+		if ( ! empty( $extra ) ) {
+			return new WP_Error(
+				'oauth2.endpoints.token.refresh_token.invalid_scope',
+				/* translators: %s: space-separated list of scopes */
+				sprintf( __( 'The refresh token was not granted: %s', 'oauth2' ), Scopes\format( $extra ) ),
+				[
+					'status' => WP_Http::BAD_REQUEST,
+					'error'  => 'invalid_scope',
+				]
+			);
+		}
+
+		return $requested;
+	}
+
+	/**
+	 * Get the lifetime for access tokens from the authorization_code and refresh_token grants.
+	 *
+	 * @param OAuth2\ClientInterface $client Client the token is issued to.
+	 *
+	 * @return int|null Lifetime in seconds, or null for tokens that do not expire.
+	 */
+	protected function get_access_token_ttl( $client ) {
+		/**
+		 * Filter the lifetime of access tokens issued by the authorization_code and refresh_token grants.
+		 *
+		 * Tokens that expire are issued with a refresh token, which the client
+		 * exchanges for a new pair. Tokens from the implicit grant and personal
+		 * tokens are not affected.
+		 *
+		 * @param int|null               $ttl    Lifetime in seconds, or null for tokens that do not expire. Default null.
+		 * @param OAuth2\ClientInterface $client Client the token is issued to.
+		 */
+		$ttl = apply_filters( 'oauth2.access_token.ttl', null, $client );
+
+		return is_numeric( $ttl ) && (int) $ttl > 0 ? (int) $ttl : null;
+	}
+
+	/**
+	 * Issue a refresh token with an access token, if it expires.
+	 *
+	 * A token that never expires has nothing to refresh.
+	 *
+	 * @param OAuth2\ClientInterface      $client Client the tokens are issued to.
+	 * @param \WP_User                    $user   User the tokens act for.
+	 * @param OAuth2\Tokens\Access_Token $token  Access token just issued.
+	 *
+	 * @return OAuth2\Tokens\Refresh_Token|null Refresh token, or null if none was issued.
+	 */
+	protected function maybe_issue_refresh_token( $client, $user, OAuth2\Tokens\Access_Token $token ) {
+		if ( ! $client instanceof OAuth2\Client || null === $token->get_expiration_time() ) {
+			return null;
+		}
+
+		$refresh = OAuth2\Tokens\Refresh_Token::create( $client, $user, $token );
+
+		return is_wp_error( $refresh ) ? null : $refresh;
+	}
+
+	/**
+	 * Build the error for a refresh token that cannot be used.
+	 *
+	 * Unknown, expired, used and other clients' tokens all get the same
+	 * answer, so the response does not reveal which tokens exist.
+	 *
+	 * @return WP_Error Invalid grant error.
+	 */
+	private function invalid_refresh_token() {
+		return new WP_Error(
+			'oauth2.endpoints.token.refresh_token.invalid_grant',
+			__( 'The refresh token is invalid, expired or already used.', 'oauth2' ),
+			[
+				'status' => WP_Http::BAD_REQUEST,
+				'error'  => 'invalid_grant',
+			]
+		);
+	}
+
+	/**
+	 * Authenticate the client for the authorization_code and refresh_token grants.
+	 *
+	 * @param WP_REST_Request $request     Request object.
+	 * @param string          $grant_param Grant parameter that must be present, `code` or `refresh_token`.
+	 *
+	 * @return OAuth2\ClientInterface|WP_Error Authenticated client, or error on failure.
+	 */
+	protected function authenticate_client( WP_REST_Request $request, $grant_param ) {
 		// RFC 6749 section 2.3.1: a client may authenticate with HTTP Basic
 		// instead of body parameters. Body parameters take precedence.
 		$basic = $this->get_basic_auth_credentials( $request );
@@ -195,12 +452,13 @@ class Token {
 			}
 		}
 
-		// The authorization_code grant requires `client_id` and `code`.
-		// These are declared optional at the schema level so they don't
-		// apply to client_credentials, so validate presence here. The error
-		// shape matches what WP REST API would produce at the schema layer.
+		// The authorization_code grant requires `client_id` and `code`, and
+		// the refresh_token grant `client_id` and `refresh_token`. These are
+		// declared optional at the schema level so they don't apply to
+		// client_credentials, so validate presence here. The error shape
+		// matches what WP REST API would produce at the schema layer.
 		$missing = [];
-		foreach ( [ 'client_id', 'code' ] as $required_param ) {
+		foreach ( [ 'client_id', $grant_param ] as $required_param ) {
 			if ( $this->is_param_empty( $request, $required_param ) ) {
 				$missing[] = $required_param;
 			}
@@ -251,57 +509,17 @@ class Token {
 			}
 		}
 
-		$auth_code = $client->get_authorization_code( $request['code'] );
-		if ( is_wp_error( $auth_code ) ) {
-			return $auth_code;
-		}
-
-		$generation = $auth_code->get_client_generation();
-		$scopes     = $auth_code->get_scopes();
-
-		// Read from the body only, not get_param(), which also reads $_GET on a
-		// POST route — a verifier belongs in the body, not the URL, since a URL
-		// is far more likely to end up in access logs or a Referer header.
-		$body_params   = $request->get_body_params();
-		$json_params   = (array) $request->get_json_params();
-		$code_verifier = $body_params['code_verifier'] ?? $json_params['code_verifier'] ?? null;
-
-		$is_valid = $auth_code->validate( $code_verifier );
-		if ( is_wp_error( $is_valid ) ) {
-			// Invalid request, but code itself exists, so we should delete
-			// (and silently ignore errors).
-			$auth_code->delete();
-
-			return $is_valid;
-		}
-
-		// Looks valid, delete the code and issue a token.
-		$user = $auth_code->get_user();
-		if ( is_wp_error( $user ) ) {
-			return $user;
-		}
-
-		$did_delete = $auth_code->delete();
-		if ( is_wp_error( $did_delete ) ) {
-			return $did_delete;
-		}
-
-		// Stamp the token with the generation the code was issued under, so a rotation since the code was loaded leaves a dead token.
-		$token = $client->issue_token( $user, [], '' !== $generation ? $generation : null, [ 'scopes' => $scopes ] );
-		if ( is_wp_error( $token ) ) {
-			return $token;
-		}
-
-		return $this->get_token_response( $token );
+		return $client;
 	}
 
 	/**
 	 * Build the successful token response for an access token.
 	 *
-	 * @param OAuth2\Tokens\Access_Token $token Issued token.
+	 * @param OAuth2\Tokens\Access_Token       $token   Issued token.
+	 * @param OAuth2\Tokens\Refresh_Token|null $refresh Refresh token issued with it, if any.
 	 * @return array Token response, per RFC 6749 section 5.1.
 	 */
-	protected function get_token_response( OAuth2\Tokens\Access_Token $token ) {
+	protected function get_token_response( OAuth2\Tokens\Access_Token $token, ?OAuth2\Tokens\Refresh_Token $refresh = null ) {
 		$data = [
 			'access_token' => $token->get_key(),
 			'token_type'   => 'bearer',
@@ -310,6 +528,10 @@ class Token {
 		$expires = $token->get_expiration_time();
 		if ( null !== $expires ) {
 			$data['expires_in'] = $expires - time();
+		}
+
+		if ( $refresh ) {
+			$data['refresh_token'] = $refresh->get_key();
 		}
 
 		$scopes = $token->get_scopes();
