@@ -8,6 +8,23 @@ This plugin only supports WordPress >= 4.8.
 
 Requires PHP 7.4 or higher.
 
+## Sending the access token
+
+Send the access token in the `Authorization` header:
+
+```
+Authorization: Bearer <access token>
+```
+
+The `access_token` query parameter is ignored by default. OAuth 2.1 and the
+MCP authorization spec forbid tokens in the URL, because URLs end up in server
+logs, browser history and `Referer` headers. To accept it for existing clients
+that still use it:
+
+```php
+add_filter( 'oauth2.authentication.allow_query_token', '__return_true' );
+```
+
 ## Proof Key for Code Exchange (PKCE)
 
 The plugin supports PKCE ([RFC 7636](https://tools.ietf.org/html/rfc7636)) for

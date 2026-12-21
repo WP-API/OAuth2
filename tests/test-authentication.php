@@ -41,7 +41,7 @@ class Test_Authentication extends Test_Case {
 	}
 
 	public function tear_down() {
-		unset( $_SERVER['HTTP_AUTHORIZATION'] );
+		unset( $_SERVER['HTTP_AUTHORIZATION'], $_GET['access_token'] );
 		global $oauth2_error;
 		$oauth2_error = null;
 		parent::tear_down();
@@ -117,6 +117,66 @@ class Test_Authentication extends Test_Case {
 	public function test_attempt_authentication_no_op_when_no_token() {
 		$result = attempt_authentication();
 		$this->assertNull( $result );
+	}
+
+	// -------------------------------------------------------------------------
+	// Query string tokens
+	// -------------------------------------------------------------------------
+
+	public function test_query_string_token_is_ignored_by_default() {
+		global $oauth2_error;
+		$token = Access_Token::create( $this->client, $this->user );
+
+		$_GET['access_token'] = $token->get_key();
+		$result               = attempt_authentication();
+
+		$this->assertNull( $result );
+		$this->assertNull( $oauth2_error );
+	}
+
+	public function test_query_string_token_is_read_when_allowed() {
+		$token = Access_Token::create( $this->client, $this->user );
+
+		add_filter( 'oauth2.authentication.allow_query_token', '__return_true' );
+		$_GET['access_token'] = $token->get_key();
+		$result               = attempt_authentication();
+		remove_filter( 'oauth2.authentication.allow_query_token', '__return_true' );
+
+		$this->assertEquals( $this->user->ID, $result );
+	}
+
+	public function test_non_string_query_token_sets_no_error_by_default() {
+		global $oauth2_error;
+
+		$_GET['access_token'] = [ 'abc' ];
+		attempt_authentication();
+
+		$this->assertNull( $oauth2_error );
+	}
+
+	public function test_non_string_query_token_sets_error_when_allowed() {
+		global $oauth2_error;
+
+		add_filter( 'oauth2.authentication.allow_query_token', '__return_true' );
+		$_GET['access_token'] = [ 'abc' ];
+		attempt_authentication();
+		remove_filter( 'oauth2.authentication.allow_query_token', '__return_true' );
+
+		$this->assertWPError( $oauth2_error );
+		$this->assertEquals(
+			'oauth2.authentication.attempt_authentication.invalid_token',
+			$oauth2_error->get_error_code()
+		);
+	}
+
+	public function test_bearer_header_is_used_when_query_token_is_ignored() {
+		$token = Access_Token::create( $this->client, $this->user );
+
+		$_GET['access_token']          = 'not-a-real-token';
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $token->get_key();
+		$result                        = attempt_authentication();
+
+		$this->assertEquals( $this->user->ID, $result );
 	}
 
 	// -------------------------------------------------------------------------

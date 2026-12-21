@@ -91,12 +91,30 @@ function get_token_from_bearer_header( $header ) {
 }
 
 /**
- * Extracts the token from the current request.
+ * Extracts the token from the query string of the current request.
+ *
+ * Off by default. OAuth 2.1 and the MCP authorization spec forbid access
+ * tokens in the query string, since URLs end up in server logs, browser
+ * history and Referer headers. Sites with existing clients that rely on it
+ * can turn it back on with the `oauth2.authentication.allow_query_token`
+ * filter.
  *
  * @return string|null Token on succes, null on failure.
  */
 function get_token_from_request() {
 	if ( empty( $_GET['access_token'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		return null;
+	}
+
+	/**
+	 * Filter whether an access token may be sent in the `access_token` query parameter.
+	 *
+	 * RFC 6750 section 2.3 allows it, but OAuth 2.1 and the MCP authorization
+	 * spec forbid it. Send the token in the Authorization header instead.
+	 *
+	 * @param bool $allow Whether to read the token from the query string. Default false.
+	 */
+	if ( ! apply_filters( 'oauth2.authentication.allow_query_token', false ) ) {
 		return null;
 	}
 
