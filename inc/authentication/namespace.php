@@ -11,6 +11,7 @@ use WP_Error;
 use WP_Http;
 use WP_REST_Response;
 use WP_User;
+use WP\OAuth2\Scopes;
 use WP\OAuth2\Tokens;
 use WP\OAuth2\Well_Known;
 
@@ -121,9 +122,10 @@ function get_token_from_request() {
 function attempt_authentication( $user = null ) {
 	// Lock against infinite loops when querying the token itself.
 	static $is_querying_token = false;
-	global $oauth2_error, $oauth2_client_credentials;
+	global $oauth2_error, $oauth2_client_credentials, $oauth2_token;
 	$oauth2_error              = null;
 	$oauth2_client_credentials = null;
+	$oauth2_token              = null;
 
 	if ( ! empty( $user ) || $is_querying_token ) {
 		return $user;
@@ -179,6 +181,8 @@ function attempt_authentication( $user = null ) {
 			return $user;
 		}
 
+		$oauth2_token = $token;
+
 		// Set global variable for client credentials authentication
 		$oauth2_client_credentials = [
 			'authenticated' => true,
@@ -191,7 +195,58 @@ function attempt_authentication( $user = null ) {
 	}
 
 	// Token found, authenticate as the user.
+	$oauth2_token = $token;
 	return $token->get_user_id();
+}
+
+/**
+ * Get the access token the current request was authenticated with.
+ *
+ * @return Tokens\Access_Token|null Token, or null if the request did not use an access token.
+ */
+function get_authenticated_token() {
+	global $oauth2_token;
+
+	return $oauth2_token instanceof Tokens\Access_Token ? $oauth2_token : null;
+}
+
+/**
+ * Check whether the current request's access token allows a scope.
+ *
+ * Requests that did not authenticate with an access token, such as cookie or
+ * Application Password requests, are not limited by scopes, so this returns
+ * true for them. So do tokens issued without a scope.
+ *
+ * @param string $scope Scope name.
+ * @return bool True if the scope is allowed, false otherwise.
+ */
+function token_allows_scope( $scope ) {
+	$token = get_authenticated_token();
+
+	return null === $token || $token->has_scope( $scope );
+}
+
+/**
+ * Create the error for a request whose access token lacks a scope.
+ *
+ * Return it from a REST permission callback. The response gets a
+ * `WWW-Authenticate` challenge with `error="insufficient_scope"` and the
+ * scopes needed, per RFC 6750 section 3.1.
+ *
+ * @param string|string[] $scopes Scope or scopes the request needs.
+ * @return WP_Error Error with a 403 status.
+ */
+function create_insufficient_scope_error( $scopes ) {
+	$scopes = is_array( $scopes ) ? $scopes : [ $scopes ];
+
+	return new WP_Error(
+		'oauth2.insufficient_scope',
+		__( 'The access token does not allow this request.', 'oauth2' ),
+		[
+			'status' => WP_Http::FORBIDDEN,
+			'scope'  => Scopes\format( $scopes ),
+		]
+	);
 }
 
 /**
@@ -245,7 +300,15 @@ function create_invalid_token_error( $token ) {
  * @return WP_REST_Response Response, with a challenge when one applies.
  */
 function add_www_authenticate_header( $response, $server = null, $request = null ) {
-	if ( ! $response instanceof WP_REST_Response || \WP_Http::UNAUTHORIZED !== $response->get_status() ) {
+	if ( ! $response instanceof WP_REST_Response ) {
+		return $response;
+	}
+
+	if ( \WP_Http::FORBIDDEN === $response->get_status() ) {
+		return add_insufficient_scope_header( $response );
+	}
+
+	if ( \WP_Http::UNAUTHORIZED !== $response->get_status() ) {
 		return $response;
 	}
 
@@ -287,21 +350,69 @@ function build_authenticate_challenge() {
 
 	$params['resource_metadata'] = Well_Known\get_protected_resource_metadata_url();
 
+	$challenge = format_challenge( $params );
+
+	/**
+	 * Filter the WWW-Authenticate challenge sent with unauthorized REST API responses.
+	 *
+	 * Also runs for the `insufficient_scope` challenge on 403 responses.
+	 *
+	 * @param string $challenge Challenge header value.
+	 * @param array  $params    Challenge parameters used to build it.
+	 */
+	return apply_filters( 'oauth2.www_authenticate_challenge', $challenge, $params );
+}
+
+/**
+ * Adds an `insufficient_scope` challenge to a 403 response caused by a missing scope.
+ *
+ * @param WP_REST_Response $response Response about to be sent.
+ * @return WP_REST_Response Response, with a challenge when one applies.
+ */
+function add_insufficient_scope_header( WP_REST_Response $response ) {
+	$data = $response->get_data();
+	if ( ! is_array( $data ) || ! isset( $data['code'] ) || 'oauth2.insufficient_scope' !== $data['code'] ) {
+		return $response;
+	}
+
+	$headers = $response->get_headers();
+	if ( isset( $headers['WWW-Authenticate'] ) ) {
+		return $response;
+	}
+
+	$params = [
+		'error'             => 'insufficient_scope',
+		'error_description' => $data['message'] ?? '',
+	];
+
+	if ( ! empty( $data['data']['scope'] ) && is_string( $data['data']['scope'] ) ) {
+		$params['scope'] = $data['data']['scope'];
+	}
+
+	$params['resource_metadata'] = Well_Known\get_protected_resource_metadata_url();
+
+	/** This filter is documented in inc/authentication/namespace.php */
+	$challenge = apply_filters( 'oauth2.www_authenticate_challenge', format_challenge( $params ), $params );
+
+	$response->header( 'WWW-Authenticate', $challenge );
+
+	return $response;
+}
+
+/**
+ * Formats `WWW-Authenticate` parameters as a Bearer challenge.
+ *
+ * @param array $params Challenge parameters.
+ * @return string Challenge header value.
+ */
+function format_challenge( array $params ) {
 	$parts = [];
 
 	foreach ( $params as $key => $value ) {
 		$parts[] = sprintf( '%s="%s"', $key, addcslashes( (string) $value, '"\\' ) );
 	}
 
-	$challenge = 'Bearer ' . implode( ', ', $parts );
-
-	/**
-	 * Filter the WWW-Authenticate challenge sent with unauthorized REST API responses.
-	 *
-	 * @param string $challenge Challenge header value.
-	 * @param array  $params    Challenge parameters used to build it.
-	 */
-	return apply_filters( 'oauth2.www_authenticate_challenge', $challenge, $params );
+	return 'Bearer ' . implode( ', ', $parts );
 }
 
 /**

@@ -330,11 +330,12 @@ class Client implements ClientInterface {
 	 *
 	 * @param \WP_User $user
 	 * @param array    $meta
+	 * @param array    $args Extra token data, see Access_Token::create().
 	 *
 	 * @return Access_Token
 	 */
-	public function issue_token( WP_User $user, $meta = [] ) {
-		return Tokens\Access_Token::create( $this, $user, $meta );
+	public function issue_token( WP_User $user, $meta = [], array $args = [] ) {
+		return Tokens\Access_Token::create( $this, $user, $meta, $args );
 	}
 
 	/**

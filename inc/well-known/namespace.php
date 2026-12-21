@@ -193,6 +193,11 @@ function get_authorization_server_metadata() {
 		'code_challenge_methods_supported'      => OAuth2\PKCE::supported_methods(),
 	];
 
+	$scopes = OAuth2\Scopes\get_supported();
+	if ( ! empty( $scopes ) ) {
+		$metadata['scopes_supported'] = $scopes;
+	}
+
 	/**
 	 * Filter the OAuth2 authorization server metadata for a site.
 	 *
